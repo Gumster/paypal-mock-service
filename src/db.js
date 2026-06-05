@@ -18,17 +18,34 @@ db.exec(`
     currency    TEXT,
     status      TEXT,
     error_issue TEXT,
+    ip          TEXT,
+    user_agent  TEXT,
+    origin      TEXT,
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )
 `);
 
+// Migrate existing database — add caller columns if they don't exist yet
+const existingCols = db.prepare('PRAGMA table_info(transactions)').all().map(r => r.name);
+if (!existingCols.includes('ip'))         db.exec('ALTER TABLE transactions ADD COLUMN ip TEXT');
+if (!existingCols.includes('user_agent')) db.exec('ALTER TABLE transactions ADD COLUMN user_agent TEXT');
+if (!existingCols.includes('origin'))     db.exec('ALTER TABLE transactions ADD COLUMN origin TEXT');
+
 const insertStmt = db.prepare(`
-  INSERT INTO transactions (order_id, type, amount, currency, status, error_issue)
-  VALUES (@order_id, @type, @amount, @currency, @status, @error_issue)
+  INSERT INTO transactions (order_id, type, amount, currency, status, error_issue, ip, user_agent, origin)
+  VALUES (@order_id, @type, @amount, @currency, @status, @error_issue, @ip, @user_agent, @origin)
 `);
 
-function record({ order_id = null, type, amount = null, currency = null, status = null, error_issue = null }) {
-  insertStmt.run({ order_id, type, amount, currency, status, error_issue });
+function record({ order_id = null, type, amount = null, currency = null, status = null, error_issue = null, ip = null, user_agent = null, origin = null }) {
+  insertStmt.run({ order_id, type, amount, currency, status, error_issue, ip, user_agent, origin });
+}
+
+function callerFromReq(req) {
+  return {
+    ip: req.ip || req.socket?.remoteAddress || null,
+    user_agent: req.headers['user-agent'] || null,
+    origin: req.headers['origin'] || null,
+  };
 }
 
 function getPage({ page = 1, pageSize = 20 } = {}) {
@@ -42,4 +59,4 @@ function clearAll() {
   db.prepare('DELETE FROM transactions').run();
 }
 
-module.exports = { record, getPage, clearAll };
+module.exports = { record, callerFromReq, getPage, clearAll };

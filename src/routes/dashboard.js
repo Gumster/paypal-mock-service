@@ -53,6 +53,15 @@ function formatDate(iso) {
   return iso.replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
 }
 
+function formatCaller(r) {
+  if (!r.user_agent && !r.ip && !r.origin) return '<span class="caller-sub">—</span>';
+  const parts = [];
+  if (r.user_agent) parts.push(`<span class="caller-ua">${escHtml(r.user_agent)}</span>`);
+  const sub = [r.ip, r.origin].filter(Boolean).map(escHtml).join(' · ');
+  if (sub) parts.push(`<span class="caller-sub">${sub}</span>`);
+  return parts.join('<br>');
+}
+
 function pagerLink(page, current, totalPages, label) {
   const disabled = page < 1 || page > totalPages || page === current;
   if (disabled) return `<span class="pager-btn pager-disabled">${label}</span>`;
@@ -65,7 +74,7 @@ router.get('/', (req, res) => {
   const { rows, total, totalPages, pageSize } = getPage({ page });
 
   const tableRows = rows.length === 0
-    ? `<tr><td colspan="5" class="empty">No transactions recorded yet.</td></tr>`
+    ? `<tr><td colspan="6" class="empty">No transactions recorded yet.</td></tr>`
     : rows.map(r => `
         <tr>
           <td class="mono">${escHtml(formatDate(r.created_at))}</td>
@@ -73,6 +82,7 @@ router.get('/', (req, res) => {
           <td>${typeBadge(r.type)}</td>
           <td class="amount">${escHtml(formatAmount(r.amount, r.currency))}</td>
           <td>${statusBadge(r.status, r.error_issue)}</td>
+          <td class="caller">${formatCaller(r)}</td>
         </tr>`).join('');
 
   const start = (page - 1) * pageSize + 1;
@@ -121,7 +131,7 @@ router.get('/', (req, res) => {
     .header-right a:hover { color: #fff; }
 
     main {
-      max-width: 1100px;
+      max-width: 1400px;
       width: 100%;
       margin: 2rem auto;
       padding: 0 1.5rem;
@@ -177,6 +187,10 @@ router.get('/', (req, res) => {
     .mono { font-family: "SF Mono", "Fira Code", monospace; font-size: 0.8rem; }
     .amount { font-family: "SF Mono", "Fira Code", monospace; text-align: right; }
     .empty { text-align: center; color: #999; padding: 2.5rem 1rem; }
+
+    .caller { font-size: 0.78rem; line-height: 1.55; color: #555; }
+    .caller-ua { color: #1a1a2e; font-weight: 500; }
+    .caller-sub { color: #888; }
 
     .badge {
       display: inline-block;
@@ -266,6 +280,7 @@ router.get('/', (req, res) => {
         <th>Type</th>
         <th style="text-align:right">Amount</th>
         <th>Status</th>
+        <th>Caller</th>
       </tr>
     </thead>
     <tbody>${tableRows}</tbody>
