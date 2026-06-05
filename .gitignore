@@ -32,6 +32,9 @@ Thumbs.db
 *.swp
 *.swo
 
+# SQLite database
+data/
+
 # Test coverage
 coverage/
 .nyc_output/

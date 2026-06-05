@@ -32,6 +32,212 @@ The server starts on port `3000` by default. Override with the `PORT` environmen
 PORT=8080 npm start
 ```
 
+## Quick start — manual curl walkthrough
+
+These commands let you exercise the full payment lifecycle from a terminal with no application code required. Run them in order — each step captures an ID from the previous response and reuses it.
+
+### 1. Get a bearer token
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:3000/v1/oauth2/token \
+  -H "Authorization: Basic $(echo -n 'my-client-id:my-secret' | base64)" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=client_credentials" | jq -r '.access_token')
+
+echo $TOKEN   # confirm a token was issued
+```
+
+> Any `client_id:secret` pair is accepted. `jq` is used throughout to extract fields — install it with `brew install jq` or `apt install jq`.
+
+---
+
+### 2. Create an order
+
+```bash
+ORDER_ID=$(curl -s -X POST http://localhost:3000/v2/checkout/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "intent": "CAPTURE",
+    "purchase_units": [{
+      "amount": { "currency_code": "USD", "value": "49.99" },
+      "description": "Test order"
+    }]
+  }' | jq -r '.id')
+
+echo $ORDER_ID   # e.g. A8E813481DDF4EFC8
+```
+
+---
+
+### 3a. Capture — successful payment
+
+```bash
+curl -s -X POST http://localhost:3000/v2/checkout/orders/$ORDER_ID/capture \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "payment_source": { "card": { "number": "4111111111111111" } } }' \
+  | jq '{ status, capture_status: .purchase_units[0].payments.captures[0].status }'
+```
+
+Expected output:
+```json
+{
+  "status": "COMPLETED",
+  "capture_status": "COMPLETED"
+}
+```
+
+---
+
+### 3b. Capture — declined card
+
+Create a fresh order first, then attempt capture with a decline card:
+
+```bash
+ORDER_ID=$(curl -s -X POST http://localhost:3000/v2/checkout/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "intent": "CAPTURE", "purchase_units": [{ "amount": { "currency_code": "USD", "value": "49.99" } }] }' \
+  | jq -r '.id')
+
+curl -s -X POST http://localhost:3000/v2/checkout/orders/$ORDER_ID/capture \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "payment_source": { "card": { "number": "4000000000000002" } } }' \
+  | jq '{ name, issue: .details[0].issue }'
+```
+
+Expected output:
+```json
+{
+  "name": "UNPROCESSABLE_ENTITY",
+  "issue": "INSTRUMENT_DECLINED"
+}
+```
+
+Try `4000000000009995` for insufficient funds, `4000000000000069` for expired card, or `4000000000000127` for CVV failure.
+
+---
+
+### 4. Refund a captured payment
+
+Extract the capture ID from a completed order and issue a refund:
+
+```bash
+# First capture a fresh order (success card)
+ORDER_ID=$(curl -s -X POST http://localhost:3000/v2/checkout/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "intent": "CAPTURE", "purchase_units": [{ "amount": { "currency_code": "USD", "value": "25.00" } }] }' \
+  | jq -r '.id')
+
+CAPTURE_ID=$(curl -s -X POST http://localhost:3000/v2/checkout/orders/$ORDER_ID/capture \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "payment_source": { "card": { "number": "4111111111111111" } } }' \
+  | jq -r '.purchase_units[0].payments.captures[0].id')
+
+echo "Capture ID: $CAPTURE_ID"
+
+# Now refund it
+curl -s -X POST http://localhost:3000/v2/payments/captures/$CAPTURE_ID/refund \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "amount": { "currency_code": "USD", "value": "25.00" }, "note_to_payer": "Full refund" }' \
+  | jq '{ id, status }'
+```
+
+Expected output:
+```json
+{
+  "id": "...",
+  "status": "COMPLETED"
+}
+```
+
+---
+
+### 5. Authorize then capture (two-step flow)
+
+```bash
+ORDER_ID=$(curl -s -X POST http://localhost:3000/v2/checkout/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "intent": "AUTHORIZE", "purchase_units": [{ "amount": { "currency_code": "USD", "value": "100.00" } }] }' \
+  | jq -r '.id')
+
+# Step 1 — authorize
+AUTH_ID=$(curl -s -X POST http://localhost:3000/v2/checkout/orders/$ORDER_ID/authorize \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "payment_source": { "card": { "number": "4111111111111111" } } }' \
+  | jq -r '.purchase_units[0].payments.authorizations[0].id')
+
+echo "Authorization ID: $AUTH_ID"
+
+# Step 2 — capture the authorization
+curl -s -X POST http://localhost:3000/v2/payments/authorizations/$AUTH_ID/capture \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "amount": { "currency_code": "USD", "value": "100.00" }, "final_capture": true }' \
+  | jq '{ id, status }'
+```
+
+---
+
+### 6. Void an authorization
+
+```bash
+# Reuse $AUTH_ID from step 5, or create a new authorization
+curl -s -o /dev/null -w "%{http_code}" \
+  -X POST http://localhost:3000/v2/payments/authorizations/$AUTH_ID/void \
+  -H "Authorization: Bearer $TOKEN"
+# Expect: 204
+```
+
+---
+
+### 7. Idempotency — safe retries
+
+Sending the same `PayPal-Request-Id` on repeated requests returns the original response instead of creating a duplicate:
+
+```bash
+curl -s -X POST http://localhost:3000/v2/checkout/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "PayPal-Request-Id: unique-order-ref-001" \
+  -d '{ "intent": "CAPTURE", "purchase_units": [{ "amount": { "currency_code": "USD", "value": "10.00" } }] }' \
+  | jq '.id'
+
+# Run the same command again — the same order ID is returned, no duplicate created
+curl -s -X POST http://localhost:3000/v2/checkout/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "PayPal-Request-Id: unique-order-ref-001" \
+  -d '{ "intent": "CAPTURE", "purchase_units": [{ "amount": { "currency_code": "USD", "value": "10.00" } }] }' \
+  | jq '.id'
+```
+
+---
+
+### 8. Inspect and reset state
+
+```bash
+# View all orders currently in memory
+curl -s http://localhost:3000/_mock/orders | jq 'keys'
+
+# Force an order to APPROVED status (simulates buyer completing PayPal redirect)
+curl -s -X PATCH http://localhost:3000/_mock/orders/$ORDER_ID/status \
+  -H "Content-Type: application/json" \
+  -d '{ "status": "APPROVED" }' | jq '.'
+
+# Wipe all state and transaction history for a clean slate
+curl -s -X POST http://localhost:3000/_mock/reset | jq '.'
+```
+
+---
+
 ## Pointing your application at the mock
 
 Set the PayPal base URL in your application to `http://localhost:3000` instead of `https://api-m.sandbox.paypal.com`. No other changes are needed — the mock accepts any `client_id` and `secret` and issues real-looking bearer tokens.
@@ -225,6 +431,46 @@ Repeating the request with the same `PayPal-Request-Id` returns the same order I
 
 ---
 
+## Transaction Dashboard
+
+A built-in web dashboard is available at `/_dashboard`. It shows every recorded transaction in reverse-chronological order — including successful payments, declines, refunds, authorizations, and voids — with the time, order ID, transaction type, amount, and status.
+
+![Dashboard showing transaction history with type and status badges]
+
+### What is recorded
+
+| Event | Type recorded |
+|---|---|
+| Order created | `order.created` |
+| Order patched | `order.updated` |
+| Capture succeeded | `capture.completed` |
+| Capture declined | `capture.declined` |
+| Authorization succeeded | `authorize.completed` |
+| Authorization declined | `authorize.declined` |
+| Refund issued | `refund.completed` |
+| Authorization voided | `authorization.voided` |
+| Authorization re-authorized | `authorization.reauthorized` |
+
+### Pagination
+
+The dashboard paginates at 20 rows per page. Use the **Prev / Next** and **first / last** buttons at the bottom to navigate. The current page can also be set via the `?page=` query parameter.
+
+### Clearing records
+
+Click **Clear all records** on the dashboard, or call `POST /_mock/reset` from your test suite. Both wipe the transaction database and all in-memory state simultaneously.
+
+### Storage
+
+Transactions are persisted to a SQLite database at `data/transactions.db` (created automatically on first start). The path can be overridden with the `DB_PATH` environment variable:
+
+```bash
+DB_PATH=/tmp/test-transactions.db npm start
+```
+
+The `data/` directory is excluded from version control. The database survives server restarts — use `/_mock/reset` or `/_dashboard/clear` to wipe it between test runs if a clean slate is needed.
+
+---
+
 ## Logging
 
 Every request is logged to stdout in the format:
@@ -252,8 +498,11 @@ The logger is a single middleware function in `src/app.js` — if you want to ex
 ```
 paypal-mock/
 ├── server.js                   # Entry point — starts the HTTP server
+├── data/
+│   └── transactions.db         # SQLite database (auto-created, git-ignored)
 └── src/
     ├── app.js                  # Express app setup, middleware (including logger), route mounting
+    ├── db.js                   # SQLite connection, schema, record() / getPage() / clearAll()
     ├── store/
     │   └── index.js            # In-memory state: tokens, orders, idempotency cache
     ├── middleware/
@@ -266,7 +515,8 @@ paypal-mock/
         ├── oauth.js            # POST /v1/oauth2/token
         ├── orders.js           # /v2/checkout/orders — create, get, patch, capture, authorize
         ├── payments.js         # /v2/payments — captures, refunds, authorizations
-        └── admin.js            # /_mock/* — test control endpoints
+        ├── admin.js            # /_mock/* — test control endpoints
+        └── dashboard.js        # /_dashboard — transaction history UI
 ```
 
 ---

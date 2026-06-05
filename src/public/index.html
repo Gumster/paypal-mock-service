@@ -195,6 +195,27 @@
       color: #92400e;
     }
 
+    .header-right {
+      margin-left: auto;
+    }
+
+    .btn-dashboard {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      background: #009cde;
+      color: #fff;
+      font-size: 0.875rem;
+      font-weight: 700;
+      padding: 0.55rem 1.1rem;
+      border-radius: 7px;
+      text-decoration: none;
+      transition: background 0.15s;
+      white-space: nowrap;
+    }
+
+    .btn-dashboard:hover { background: #007bb5; }
+
     footer {
       text-align: center;
       padding: 1.5rem;
@@ -215,6 +236,12 @@
   <div>
     <h1>PayPal Mock API <span class="badge">Local</span></h1>
     <p>Development &amp; testing server — not connected to PayPal</p>
+  </div>
+  <div class="header-right">
+    <a href="/_dashboard" class="btn-dashboard">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      Transaction Dashboard
+    </a>
   </div>
 </header>
 

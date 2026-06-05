@@ -5,6 +5,7 @@ const oauthRouter = require('./routes/oauth');
 const ordersRouter = require('./routes/orders');
 const paymentsRouter = require('./routes/payments');
 const adminRouter = require('./routes/admin');
+const dashboardRouter = require('./routes/dashboard');
 
 const app = express();
 
@@ -27,6 +28,7 @@ app.use('/v1/oauth2', oauthRouter);
 app.use('/v2/checkout/orders', ordersRouter);
 app.use('/v2/payments', paymentsRouter);
 app.use('/_mock', adminRouter);
+app.use('/_dashboard', dashboardRouter);
 
 // Health check
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));

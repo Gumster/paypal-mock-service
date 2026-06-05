@@ -5,6 +5,7 @@ const { requireBearerToken } = require('../middleware/auth');
 const { idempotencyCheck } = require('../middleware/idempotency');
 const { resolveCardScenario } = require('../utils/testCards');
 const { buildDeclineResponse } = require('../utils/paypalResponses');
+const { record, callerFromReq } = require('../db');
 
 const router = Router();
 
@@ -57,6 +58,9 @@ router.post('/', requireBearerToken, idempotencyCheck, (req, res) => {
 
   orders.set(orderId, order);
 
+  const pu0 = purchase_units[0];
+  record({ order_id: orderId, type: 'order.created', amount: pu0?.amount?.value, currency: pu0?.amount?.currency_code, status: 'CREATED', ...callerFromReq(req) });
+
   const { _cardNumber, ...publicOrder } = order;
   res.status(201).json({ ...publicOrder, links: orderLinks(orderId, 'CREATED') });
 });
@@ -92,6 +96,8 @@ router.post('/:id/capture', requireBearerToken, idempotencyCheck, (req, res) => 
 
   if (scenario !== 'success') {
     const decline = buildDeclineResponse(scenario);
+    const pu = order.purchase_units[0];
+    record({ order_id: order.id, type: 'capture.declined', amount: pu?.amount?.value, currency: pu?.amount?.currency_code, status: 'DECLINED', error_issue: decline.details[0]?.issue, ...callerFromReq(req) });
     return res.status(decline.httpStatus).json({
       name: decline.name,
       message: decline.message,
@@ -105,6 +111,8 @@ router.post('/:id/capture', requireBearerToken, idempotencyCheck, (req, res) => 
 
   order.status = 'COMPLETED';
   order.update_time = now;
+  const capturePu = order.purchase_units[0];
+  record({ order_id: order.id, type: 'capture.completed', amount: capturePu?.amount?.value, currency: capturePu?.amount?.currency_code, status: 'COMPLETED', ...callerFromReq(req) });
 
   const captured = {
     id: order.id,
@@ -155,6 +163,8 @@ router.post('/:id/authorize', requireBearerToken, idempotencyCheck, (req, res) =
 
   if (scenario !== 'success') {
     const decline = buildDeclineResponse(scenario);
+    const pu = order.purchase_units[0];
+    record({ order_id: order.id, type: 'authorize.declined', amount: pu?.amount?.value, currency: pu?.amount?.currency_code, status: 'DECLINED', error_issue: decline.details[0]?.issue, ...callerFromReq(req) });
     return res.status(decline.httpStatus).json({ name: decline.name, message: decline.message, details: decline.details });
   }
 
@@ -163,6 +173,8 @@ router.post('/:id/authorize', requireBearerToken, idempotencyCheck, (req, res) =
 
   order.status = 'COMPLETED';
   order.update_time = now;
+  const authPu = order.purchase_units[0];
+  record({ order_id: order.id, type: 'authorize.completed', amount: authPu?.amount?.value, currency: authPu?.amount?.currency_code, status: 'COMPLETED', ...callerFromReq(req) });
 
   res.json({
     id: order.id,
@@ -213,6 +225,7 @@ router.patch('/:id', requireBearerToken, (req, res) => {
     }
   }
   order.update_time = new Date().toISOString();
+  record({ order_id: order.id, type: 'order.updated', status: 'CREATED', ...callerFromReq(req) });
 
   res.status(204).end();
 });
