@@ -523,7 +523,7 @@ paypal-mock/
 
 ## Limitations
 
-- **State is in-memory only.** All data is lost when the server restarts. Use `/_mock/reset` to clear state between tests rather than relying on restarts.
+- **Order and token state is in-memory only.** Active orders, bearer tokens, and the idempotency cache are held in memory and lost on server restart. Transaction history is the exception — it is persisted to `data/transactions.db` and survives restarts. Use `/_mock/reset` to clear both in one call between test runs.
 - **No webhook delivery.** PayPal webhooks (e.g. `PAYMENT.CAPTURE.COMPLETED`) are not emitted. If your application depends on webhooks, you will need to trigger those events manually or extend the mock.
 - **No buyer redirect flow.** The mock does not serve a PayPal checkout UI. For redirect-based integrations (standard checkout), use `PATCH /_mock/orders/:id/status` with `{ "status": "APPROVED" }` to simulate the buyer completing the approval step.
 - **Partial PayPal surface area.** Subscriptions, invoicing, disputes, and the Payouts API are not implemented.
