@@ -1,14 +1,16 @@
 // Non-PayPal admin endpoints for test control
 const { Router } = require('express');
 const { orders, tokens, idempotencyCache } = require('../store');
+const { clearAll } = require('../db');
 
 const router = Router();
 
-// Reset all in-memory state — useful between test runs
+// Reset all in-memory state and transaction history — useful between test runs
 router.post('/reset', (req, res) => {
   orders.clear();
   tokens.clear();
   idempotencyCache.clear();
+  clearAll();
   res.json({ message: 'Mock store cleared.' });
 });
 

@@ -225,6 +225,46 @@ Repeating the request with the same `PayPal-Request-Id` returns the same order I
 
 ---
 
+## Transaction Dashboard
+
+A built-in web dashboard is available at `/_dashboard`. It shows every recorded transaction in reverse-chronological order — including successful payments, declines, refunds, authorizations, and voids — with the time, order ID, transaction type, amount, and status.
+
+![Dashboard showing transaction history with type and status badges]
+
+### What is recorded
+
+| Event | Type recorded |
+|---|---|
+| Order created | `order.created` |
+| Order patched | `order.updated` |
+| Capture succeeded | `capture.completed` |
+| Capture declined | `capture.declined` |
+| Authorization succeeded | `authorize.completed` |
+| Authorization declined | `authorize.declined` |
+| Refund issued | `refund.completed` |
+| Authorization voided | `authorization.voided` |
+| Authorization re-authorized | `authorization.reauthorized` |
+
+### Pagination
+
+The dashboard paginates at 20 rows per page. Use the **Prev / Next** and **first / last** buttons at the bottom to navigate. The current page can also be set via the `?page=` query parameter.
+
+### Clearing records
+
+Click **Clear all records** on the dashboard, or call `POST /_mock/reset` from your test suite. Both wipe the transaction database and all in-memory state simultaneously.
+
+### Storage
+
+Transactions are persisted to a SQLite database at `data/transactions.db` (created automatically on first start). The path can be overridden with the `DB_PATH` environment variable:
+
+```bash
+DB_PATH=/tmp/test-transactions.db npm start
+```
+
+The `data/` directory is excluded from version control. The database survives server restarts — use `/_mock/reset` or `/_dashboard/clear` to wipe it between test runs if a clean slate is needed.
+
+---
+
 ## Logging
 
 Every request is logged to stdout in the format:
@@ -252,8 +292,11 @@ The logger is a single middleware function in `src/app.js` — if you want to ex
 ```
 paypal-mock/
 ├── server.js                   # Entry point — starts the HTTP server
+├── data/
+│   └── transactions.db         # SQLite database (auto-created, git-ignored)
 └── src/
     ├── app.js                  # Express app setup, middleware (including logger), route mounting
+    ├── db.js                   # SQLite connection, schema, record() / getPage() / clearAll()
     ├── store/
     │   └── index.js            # In-memory state: tokens, orders, idempotency cache
     ├── middleware/
@@ -266,7 +309,8 @@ paypal-mock/
         ├── oauth.js            # POST /v1/oauth2/token
         ├── orders.js           # /v2/checkout/orders — create, get, patch, capture, authorize
         ├── payments.js         # /v2/payments — captures, refunds, authorizations
-        └── admin.js            # /_mock/* — test control endpoints
+        ├── admin.js            # /_mock/* — test control endpoints
+        └── dashboard.js        # /_dashboard — transaction history UI
 ```
 
 ---

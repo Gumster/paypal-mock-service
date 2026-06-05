@@ -3,6 +3,7 @@ const { Router } = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { requireBearerToken } = require('../middleware/auth');
 const { idempotencyCheck } = require('../middleware/idempotency');
+const { record } = require('../db');
 
 const router = Router();
 
@@ -47,6 +48,7 @@ router.post('/captures/:id/refund', requireBearerToken, idempotencyCheck, (req, 
   };
 
   refunds.set(refundId, refund);
+  record({ order_id: captureId, type: 'refund.completed', amount: amount?.value, currency: amount?.currency_code, status: 'REFUNDED' });
   res.status(201).json(refund);
 });
 
@@ -84,11 +86,13 @@ router.post('/authorizations/:id/capture', requireBearerToken, idempotencyCheck,
   };
 
   captures.set(captureId, capture);
+  record({ order_id: authId, type: 'capture.completed', amount: amount?.value, currency: amount?.currency_code, status: 'COMPLETED' });
   res.status(201).json(capture);
 });
 
 // POST /v2/payments/authorizations/:id/void
 router.post('/authorizations/:id/void', requireBearerToken, (req, res) => {
+  record({ order_id: req.params.id, type: 'authorization.voided', status: 'VOIDED' });
   res.status(204).end();
 });
 
@@ -96,14 +100,9 @@ router.post('/authorizations/:id/void', requireBearerToken, (req, res) => {
 router.post('/authorizations/:id/reauthorize', requireBearerToken, idempotencyCheck, (req, res) => {
   const authId = uuidv4().replace(/-/g, '').toUpperCase().slice(0, 17);
   const now = new Date().toISOString();
-  res.status(201).json({
-    id: authId,
-    status: 'CREATED',
-    amount: req.body?.amount,
-    expiration_time: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-    create_time: now,
-    update_time: now,
-  });
+  const reauth = { id: authId, status: 'CREATED', amount: req.body?.amount, expiration_time: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(), create_time: now, update_time: now };
+  record({ order_id: req.params.id, type: 'authorization.reauthorized', amount: req.body?.amount?.value, currency: req.body?.amount?.currency_code, status: 'CREATED' });
+  res.status(201).json(reauth);
 });
 
 module.exports = router;
