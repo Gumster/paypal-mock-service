@@ -225,13 +225,35 @@ Repeating the request with the same `PayPal-Request-Id` returns the same order I
 
 ---
 
+## Logging
+
+Every request is logged to stdout in the format:
+
+```
+[2026-06-05T19:09:32.784Z] POST /v1/oauth2/token → 200 (1.0ms)
+[2026-06-05T19:09:32.793Z] POST /v2/checkout/orders → 201 (0.4ms)
+[2026-06-05T19:09:32.807Z] GET /nonexistent → 404 (0.3ms)
+```
+
+Each line includes the UTC timestamp, HTTP method, path, response status code, and latency in milliseconds. The logger fires on the response `finish` event, so the status code and timing are always accurate.
+
+By default all output goes to the terminal. To persist logs to a file, redirect stdout when starting the server:
+
+```bash
+npm start >> logs/app.log 2>&1
+```
+
+The logger is a single middleware function in `src/app.js` — if you want to extend it (e.g. log request bodies, add colour output, or swap in a library like [morgan](https://github.com/expressjs/morgan) or [pino](https://github.com/pinojs/pino)), that is the place to do it.
+
+---
+
 ## Project Structure
 
 ```
 paypal-mock/
 ├── server.js                   # Entry point — starts the HTTP server
 └── src/
-    ├── app.js                  # Express app setup, middleware, route mounting
+    ├── app.js                  # Express app setup, middleware (including logger), route mounting
     ├── store/
     │   └── index.js            # In-memory state: tokens, orders, idempotency cache
     ├── middleware/

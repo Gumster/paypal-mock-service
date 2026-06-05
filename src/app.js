@@ -12,8 +12,12 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true })); // for token endpoint form posts
 
 // Request logger
-app.use((req, _res, next) => {
-  console.log(`[${new Date().toISOString()}] ${req.method} ${req.path}`);
+app.use((req, res, next) => {
+  const start = process.hrtime.bigint();
+  res.on('finish', () => {
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    console.log(`[${new Date().toISOString()}] ${req.method} ${req.path} → ${res.statusCode} (${ms.toFixed(1)}ms)`);
+  });
   next();
 });
 
