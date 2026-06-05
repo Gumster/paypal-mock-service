@@ -1,0 +1,257 @@
+# PayPal Mock API
+
+A local Express.js server that mimics the PayPal REST API. Intended for integration testing without needing a PayPal sandbox account. Other applications point their PayPal base URL at this server and receive functionally equivalent responses — successful payments, card declines, refunds, and more.
+
+## Requirements
+
+- Node.js 18+
+- npm 9+
+
+## Installation
+
+```bash
+git clone <repo-url>
+cd paypal-mock
+npm install
+```
+
+## Running
+
+**Development** (auto-restarts on file changes):
+```bash
+npm run dev
+```
+
+**Production / CI**:
+```bash
+npm start
+```
+
+The server starts on port `3000` by default. Override with the `PORT` environment variable:
+```bash
+PORT=8080 npm start
+```
+
+## Pointing your application at the mock
+
+Set the PayPal base URL in your application to `http://localhost:3000` instead of `https://api-m.sandbox.paypal.com`. No other changes are needed — the mock accepts any `client_id` and `secret` and issues real-looking bearer tokens.
+
+For example, if your app reads the base URL from an environment variable:
+```bash
+PAYPAL_BASE_URL=http://localhost:3000 npm start
+```
+
+---
+
+## API Reference
+
+### Authentication
+
+#### `POST /v1/oauth2/token`
+
+Issues a bearer token. Accepts any `client_id:secret` pair via HTTP Basic auth.
+
+**Request**
+```bash
+curl -X POST http://localhost:3000/v1/oauth2/token \
+  -H "Authorization: Basic $(echo -n 'YOUR_CLIENT_ID:YOUR_SECRET' | base64)" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=client_credentials"
+```
+
+**Response `200`**
+```json
+{
+  "access_token": "6df36ea34baa4929...",
+  "token_type": "Bearer",
+  "expires_in": 32400
+}
+```
+
+---
+
+### Orders
+
+All order endpoints require an `Authorization: Bearer <token>` header.
+
+#### `POST /v2/checkout/orders`
+
+Creates an order in `CREATED` status.
+
+```bash
+curl -X POST http://localhost:3000/v2/checkout/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "intent": "CAPTURE",
+    "purchase_units": [{
+      "amount": { "currency_code": "USD", "value": "99.99" }
+    }]
+  }'
+```
+
+#### `GET /v2/checkout/orders/:id`
+
+Retrieves an order by ID.
+
+#### `PATCH /v2/checkout/orders/:id`
+
+Updates an order using JSON Patch operations (`replace` and `add` supported). Order must be in `CREATED` status.
+
+#### `POST /v2/checkout/orders/:id/capture`
+
+Captures payment for an order. The outcome is determined by the card number supplied (see [Test Cards](#test-cards) below).
+
+```bash
+curl -X POST http://localhost:3000/v2/checkout/orders/$ORDER_ID/capture \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "payment_source": {
+      "card": { "number": "4111111111111111" }
+    }
+  }'
+```
+
+A successful capture returns status `COMPLETED` with a full `payments.captures` breakdown including `seller_receivable_breakdown` (gross amount, PayPal fee, net amount).
+
+#### `POST /v2/checkout/orders/:id/authorize`
+
+Authorizes (but does not capture) an order. Returns an authorization ID that can be used with `/v2/payments/authorizations/:id/capture`.
+
+---
+
+### Payments
+
+#### `GET /v2/payments/captures/:id`
+
+Retrieves a capture record.
+
+#### `POST /v2/payments/captures/:id/refund`
+
+Issues a refund against a capture.
+
+```bash
+curl -X POST http://localhost:3000/v2/payments/captures/$CAPTURE_ID/refund \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": { "currency_code": "USD", "value": "99.99" },
+    "note_to_payer": "Full refund"
+  }'
+```
+
+#### `GET /v2/payments/refunds/:id`
+
+Retrieves a refund record.
+
+#### `GET /v2/payments/authorizations/:id`
+
+Retrieves an authorization record.
+
+#### `POST /v2/payments/authorizations/:id/capture`
+
+Captures a previously authorized payment.
+
+#### `POST /v2/payments/authorizations/:id/void`
+
+Voids an authorization.
+
+#### `POST /v2/payments/authorizations/:id/reauthorize`
+
+Re-authorizes an existing authorization.
+
+---
+
+### Admin (test control)
+
+These endpoints are not part of the PayPal API. They exist to make automated testing easier.
+
+#### `POST /_mock/reset`
+
+Clears all in-memory state — tokens, orders, idempotency cache. Call this between test cases to ensure a clean slate.
+
+```bash
+curl -X POST http://localhost:3000/_mock/reset
+```
+
+#### `GET /_mock/orders`
+
+Returns all currently stored orders. Useful for assertions in tests.
+
+#### `PATCH /_mock/orders/:id/status`
+
+Forces an order into a specific status. Use this to simulate a buyer completing the PayPal redirect/approval step without a browser.
+
+```bash
+curl -X PATCH http://localhost:3000/_mock/orders/$ORDER_ID/status \
+  -H "Content-Type: application/json" \
+  -d '{ "status": "APPROVED" }'
+```
+
+---
+
+## Test Cards
+
+Pass the card number in the `payment_source.card.number` field of a capture or authorize request. The server returns the corresponding PayPal error envelope for declines.
+
+| Card Number | Outcome |
+|---|---|
+| `4111111111111111` | Success — `COMPLETED` |
+| `4000000000000002` | `INSTRUMENT_DECLINED` — card declined by processor |
+| `4000000000009995` | `INSTRUMENT_DECLINED` — insufficient funds |
+| `4000000000000069` | `CARD_EXPIRED` |
+| `4000000000000127` | `CVV_FAILURE` |
+| `4000000000003220` | `PAYER_ACTION_REQUIRED` — 3D Secure required |
+| Any other number | Success — treated as `4111111111111111` |
+
+These numbers mirror the [PayPal sandbox test card numbers](https://developer.paypal.com/tools/sandbox/card-testing/) so that you can switch between the mock and the real sandbox without changing your test data.
+
+---
+
+## Idempotency
+
+The mock honours the `PayPal-Request-Id` header. If you send the same header value on a second request, the original response is replayed verbatim. This matches PayPal's production behaviour and allows you to test retry logic safely.
+
+```bash
+curl -X POST http://localhost:3000/v2/checkout/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "PayPal-Request-Id: my-unique-request-id-001" \
+  -H "Content-Type: application/json" \
+  -d '{ "intent": "CAPTURE", "purchase_units": [{ "amount": { "currency_code": "USD", "value": "10.00" } }] }'
+```
+
+Repeating the request with the same `PayPal-Request-Id` returns the same order ID and status.
+
+---
+
+## Project Structure
+
+```
+paypal-mock/
+├── server.js                   # Entry point — starts the HTTP server
+└── src/
+    ├── app.js                  # Express app setup, middleware, route mounting
+    ├── store/
+    │   └── index.js            # In-memory state: tokens, orders, idempotency cache
+    ├── middleware/
+    │   ├── auth.js             # Bearer token validation
+    │   └── idempotency.js      # PayPal-Request-Id replay handling
+    ├── utils/
+    │   ├── testCards.js        # Maps card numbers to test scenarios
+    │   └── paypalResponses.js  # Builds PayPal-shaped decline error envelopes
+    └── routes/
+        ├── oauth.js            # POST /v1/oauth2/token
+        ├── orders.js           # /v2/checkout/orders — create, get, patch, capture, authorize
+        ├── payments.js         # /v2/payments — captures, refunds, authorizations
+        └── admin.js            # /_mock/* — test control endpoints
+```
+
+---
+
+## Limitations
+
+- **State is in-memory only.** All data is lost when the server restarts. Use `/_mock/reset` to clear state between tests rather than relying on restarts.
+- **No webhook delivery.** PayPal webhooks (e.g. `PAYMENT.CAPTURE.COMPLETED`) are not emitted. If your application depends on webhooks, you will need to trigger those events manually or extend the mock.
+- **No buyer redirect flow.** The mock does not serve a PayPal checkout UI. For redirect-based integrations (standard checkout), use `PATCH /_mock/orders/:id/status` with `{ "status": "APPROVED" }` to simulate the buyer completing the approval step.
+- **Partial PayPal surface area.** Subscriptions, invoicing, disputes, and the Payouts API are not implemented.
